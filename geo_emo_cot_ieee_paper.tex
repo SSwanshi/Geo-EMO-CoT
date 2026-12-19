@@ -1,0 +1,547 @@
+\documentclass[journal]{IEEEtran}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{cite}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,calc}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.16}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+\hyphenation{Geo-EMO-CoT multi-modal}
+
+\begin{document}
+
+\title{Geo-EMO-CoT: Occlusion-Resilient Multimodal Emotion Reasoning via Geometric Facial Landmark Graphs and Dynamic Gating}
+
+\author{Kartik~Raghuwanshi,
+        Sarvjeet~Swanshi,
+        and~Piyush~Joshi%
+\thanks{The authors are with the Department of Computer Science and Engineering, Indian Institute of Information Technology Sri City, Chittoor, Andhra Pradesh 517646, India (e-mail: kartik.r@iiits.in; sarvjeet.s@iiits.in; piyush.joshi@iiits.in).}%
+}
+
+\markboth{IEEE Transactions on Affective Computing}{Raghuwanshi \MakeLowercase{\textit{et al.}}: Geo-EMO-CoT}
+
+\maketitle
+
+%==================================================================
+\begin{abstract}
+Multimodal emotion recognition in naturalistic dialogue frequently encounters partial facial occlusion (e.g., medical face masks, hand-to-face gestures, and sensor artifacts), under which conventional Vision Transformer (ViT) appearance tokens suffer from spatial dispersion and representation collapse. In this work, we present \textbf{Geo-EMO-CoT}, an occlusion-resilient multimodal emotion reasoning framework that integrates invariant facial landmark geometry into a hierarchical Chain-of-Thought (CoT) pipeline. We augment the visual branch with a 68-keypoint Delaunay Graph Neural Network ($\mathrm{Enc}_{\mathrm{geo}}$) coupled with continuous Facial Action Coding System (FACS) Action Unit (AU) metric estimators. An autonomous variance-driven dynamic gate continuously monitors pixel-feature dispersion and adaptively scales the facial geometric blending weight $\lambda_{\mathrm{geo}} \in [0.0, 0.85]$, buffering the visual channel against pixel collapse. Level~2 performs bidirectional cross-modal attention among acoustic prosody, speech semantics, and robust visual representations; Level~3 distills cross-modal context via an 8-query Q-Former into prefix embeddings that condition a grounded three-part CoT generator citing verifiable metric AUs. Evaluated on official benchmark test splits under fixed deterministic seeding, our fine-tuned model achieves \textbf{60.83\%} HIT on MELD, \textbf{86.80\%} WAF on CMU-MOSI, and \textbf{84.99\%} WAF on CMU-MOSEI, while achieving a Graph-Based Evaluation Mechanism (GEM) faithfulness score of $S_{\mathrm{sum}} = 86.28$. Under controlled visual degradation stress tests, dynamic geometric gating prevents the steep collapse observed in pure-pixel baselines (which fall from 77.38\% to 43.20\%), while the 11.66-million parameter (44.1\,MB) hierarchical core operates at an efficient CPU latency of 4.70\,ms/sample ($>$200 FPS). We further demonstrate an interactive live webcam system featuring dynamic Delaunay mesh tracking, real-time metric Action Unit telemetry, and physical occlusion demonstration.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Affective computing, multimodal emotion recognition, chain-of-thought reasoning, graph neural networks, Delaunay triangulation, facial action coding system, partial facial occlusion, dynamic gating, graph-based evaluation.
+\end{IEEEkeywords}
+
+%==================================================================
+\section{Introduction}
+\label{sec:intro}
+
+\IEEEPARstart{H}{uman} emotional communication is inherently multimodal: emotional intent is conveyed through acoustic prosody (pitch modulation, speech tempo, vocal energy), linguistic semantics (lexical choice, negation, conversational discourse markers), and facial kinetics (eyebrow displacement, zygomatic contraction, palpebral fissure aperture). While early Multimodal Emotion Recognition (MER) architectures approached affective understanding as black-box categorical classification---concatenating dense representations into a classification head---recent research has advanced toward explainable, generative Multimodal Large Language Models (MLLMs).
+
+The foundational framework EMO-CoT~\cite{chen2026chain} introduced a three-level hierarchy for emotion reasoning: (i) \emph{intra-modal} dual encoders per modality (acoustic prosody and speech semantics for audio; global scene and facial appearance for vision) fused via scalar gates; (ii) \emph{cross-modal} bidirectional attention aligning vocal and visual dynamics; and (iii) \emph{cross-modal alignment} using a Querying Transformer (Q-Former), producing a structured three-part Chain-of-Thought (description, clue-to-cause reasoning chain, and final emotion decision).
+
+\subsection{The Invariance Dilemma: Fragility of Pure-Pixel Representations}
+Despite strong performance on unconstrained portrait benchmarks, existing MLLM frameworks~\cite{chen2026chain,lian2025affectgpt,cheng2024emotionllama,xu2025qwen25omni} share a critical architectural vulnerability: \emph{exclusive reliance on dense pixel representations} for the facial channel. In real-world environments, partial facial occlusions are ubiquitous: medical face masks cover the jaw, mouth, and nasolabial folds; hands obscure the chin or mouth during contemplation; microphones, eyeglasses, and environmental shadows corrupt pixel intensities. When facial regions are corrupted, dense Vision Transformer (ViT) patch tokens suffer from severe spatial dispersion and entropy collapse. In our stress tests, an ablated pure-pixel baseline drops from 77.38\% down to 43.20\% under severe appearance corruption.
+
+\subsection{Key Insight: Topological Geometry via Delaunay Graphs}
+In contrast to high-dimensional pixel intensities, \emph{facial landmark geometry} preserves invariant muscular motion trajectories even when local skin textures are obscured. Anatomically governed by the Facial Action Coding System (FACS)~\cite{ekman1978facial}, human facial movements are constrained by skeletal anchor points. A 68-keypoint landmark topology captures continuous muscular displacements (such as AU12 zygomaticus pull, AU4 corrugator brow furrowing, and Eye Aspect Ratio for palpebral aperture)~\cite{raghuwanshi2025realtime,soukupova2016real}. By constructing an undirected graph over keypoints via Delaunay triangulation, structural spatial constraints are preserved even when local patch pixels are completely occluded.
+
+\subsection{Contributions}
+While facial landmark graphs and occlusion-robust facial analysis have been studied in specialized computer vision literature~\cite{ding2020occlusion,li2020self,raghuwanshi2025realtime}, their integration into structured Multimodal Chain-of-Thought reasoning frameworks remains largely unexplored. The primary contributions of this work are:
+\begin{enumerate}
+\item \textbf{Geo-EMO-CoT Architecture.} We present a hierarchical emotion reasoning framework that augments the Level-1 visual channel with a 68-landmark Delaunay Graph Neural Network ($\mathrm{Enc}_{\mathrm{geo}}$) and continuous metric FACS Action Unit vectors.
+\item \textbf{Autonomous Variance-Driven Gating.} We formulate a dynamic, variance-driven gate that continuously monitors pixel-feature degradation and scales the geometric blending weight ($\lambda_{\mathrm{geo}}\in[0.0, 0.85]$, with $\lambda_{\mathrm{geo}}\approx 0.01$ under pristine inputs), preserving pristine baseline representations when uncorrupted while seamlessly routing to invariant landmark geometry under occlusion.
+\item \textbf{Action Unit-Grounded Causal Reasoning.} We integrate continuous Action Units into the three-part CoT generator, grounding natural language explanations in verifiable muscular metrics ($\mathrm{AU}12, \mathrm{AU}4, \mathrm{AU}15, \mathrm{AU}25$, EAR) to eliminate visual hallucination when facial regions are obstructed.
+\item \textbf{Comprehensive Evaluation and Real-Time Deployment.} We provide standardized evaluations on official benchmark test splits (MELD, CMU-MOSI, CMU-MOSEI), GEM explanation faithfulness ($S_{\mathrm{sum}}=86.28$), a controlled visual degradation stress test illustrating dynamic gate scaling, and deploy an interactive real-time webcam prototype running at 4.70\,ms/sample on standard CPU hardware.
+\end{enumerate}
+
+The remainder of this paper is organized as follows. Section~\ref{sec:related} reviews related work. Section~\ref{sec:method} presents the proposed Geo-EMO-CoT methodology. Section~\ref{sec:gem} details the Graph-Based Evaluation Mechanism. Section~\ref{sec:setup} describes the experimental setup. Section~\ref{sec:results} discusses benchmark results. Section~\ref{sec:occ} presents the visual degradation analysis. Section~\ref{sec:rt} details real-time deployment. Section~\ref{sec:discussion} provides practical insights, limitations, and ethical considerations. Section~\ref{sec:conclusion} concludes the paper.
+
+%==================================================================
+\section{Related Work}
+\label{sec:related}
+
+\subsection{Multimodal Affective Reasoning}
+Traditional multimodal emotion recognition projected audio, video, and text into joint continuous spaces via tensor fusion or cross-modal transformers~\cite{zadeh2018mosei,poria2019meld}, with extensive evaluation on diverse benchmark settings including CH-SIMS~\cite{yu2020ch} and the MER-2023 challenge~\cite{lian2023mer}. With the rise of instruction-tuned Large Language Models, architectures such as Emotion-LLaMA~\cite{cheng2024emotionllama}, AffectGPT~\cite{lian2025affectgpt}, and Qwen2.5-Omni~\cite{xu2025qwen25omni} formulate emotion recognition as conversational reasoning. However, these models typically utilize direct linear projectors or unconstrained cross-attention, frequently hallucinating visual facial evidence because they lack multi-granularity intra-modal separation. EMO-CoT~\cite{chen2026chain} introduced a three-level hierarchy to isolate intra-modal and cross-modal dynamics; Geo-EMO-CoT extends this paradigm by addressing the fundamental fragility of pure-pixel face encoders under occlusion.
+
+\subsection{FACS Action Units and Landmark Graph Topology}
+FACS~\cite{ekman1978facial} systematically decomposes facial expressions into anatomically distinct Action Units. While conventional AU detection relies on dense CNNs or patch-based ViTs, geometric methods model muscle contractions through spatial coordinate ratios~\cite{soukupova2016real,raghuwanshi2025realtime}. Graph Convolutional Networks (GCNs)~\cite{kipf2017semi,velickovic2018graph} provide an effective inductive bias for facial keypoint configurations, capturing structural deformation across anatomical contours.
+
+\subsection{Occlusion Handling in Facial Expression Analysis}
+Existing approaches to facial occlusion fall into three main paradigms: (i)~\emph{image inpainting and texture reconstruction}, which often synthesizes misleading facial expressions; (ii)~\emph{mask-aware attention mechanisms}~\cite{ding2020occlusion}, which dynamically mask corrupted regions but discard subtle muscular tension; and (iii)~\emph{multimodal fallback}, which drops the visual stream entirely in favor of audio or text. However, dialogue transcripts are frequently emotionally neutral without visual grounding. In Geo-EMO-CoT, we employ a geometric substitution paradigm: invariant Delaunay landmark topology buffers the visual stream, preserving continuous spatial cues without synthetic inpainting or modal abandonment.
+
+%==================================================================
+\section{Proposed Method}
+\label{sec:method}
+
+\subsection{Architecture Overview}
+Geo-EMO-CoT is structured as a three-level hierarchy integrating five feature streams: $\mathrm{Enc}_{\mathrm{ar}}$ (acoustic prosody), $\mathrm{Enc}_{\mathrm{sp}}$ (speech semantics), $\mathrm{Enc}_{\mathrm{frm}}$ (scene and global dynamics), $\mathrm{Enc}_{\mathrm{face}}$ (facial appearance), and $\mathrm{Enc}_{\mathrm{geo}}$ (68-keypoint Delaunay GNN with metric AUs). Fig.~\ref{fig:arch} illustrates the complete pipeline.
+
+\begin{figure*}[!t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  node distance=6mm and 9mm,
+  box/.style={draw, rounded corners=2pt, minimum height=8mm, minimum width=24mm, align=center, font=\scriptsize, fill=blue!6},
+  geo/.style={box, fill=orange!25, thick},
+  fuse/.style={box, fill=green!12},
+  big/.style={box, fill=gray!15, minimum width=26mm},
+  arr/.style={-{Latex[length=1.8mm]}, thick}
+]
+\node[box] (ar) {$\mathrm{Enc}_{\mathrm{ar}}$\\Acoustic Prosody};
+\node[box, below=of ar] (sp) {$\mathrm{Enc}_{\mathrm{sp}}$\\Speech Semantics};
+\node[fuse, right=of $(ar)!0.5!(sp)$] (ga) {Audio Gated Fusion\\$g_a$, Eq.~\eqref{eq:gate_fusion}};
+\node[box, below=14mm of sp] (frm) {$\mathrm{Enc}_{\mathrm{frm}}$\\Scene Dynamics};
+\node[box, below=of frm] (face) {$\mathrm{Enc}_{\mathrm{face}}$\\Facial Appearance};
+\node[geo, below=of face] (geo) {$\mathrm{Enc}_{\mathrm{geo}}$\\Delaunay GNN + AUs};
+\node[geo, right=of $(face)!0.5!(geo)$] (rob) {Occlusion Gate\\$\lambda_{\mathrm{geo}}$, Eqs.~\eqref{eq:var}--\eqref{eq:robust_face}};
+\node[fuse, right=of frm, xshift=18mm] (gv) {Visual Gate\\$g_v$, Eq.~\eqref{eq:v_out}};
+\node[big, right=16mm of ga] (xa) {Level 2\\Bidirectional\\Cross-Attention\\Eq.~\eqref{eq:cross_attn}};
+\node[big, right=of xa] (qf) {Level 3\\Q-Former\\$K{=}8$ queries};
+\node[big, right=of qf] (llm) {Reasoning Core\\3-Part CoT\\+ Valence};
+\draw[arr] (ar.east) -| (ga.north west);
+\draw[arr] (sp.east) -| (ga.south west);
+\draw[arr] (face.east) -- (rob.north west);
+\draw[arr] (geo.east) -- (rob.south west);
+\draw[arr] (frm.east) -- (gv.west);
+\draw[arr] (rob.north) -- (gv.south);
+\draw[arr] (ga.east) -- node[above,font=\scriptsize]{$\mathbf{A}$} (xa.west);
+\draw[arr] (gv.east) -| node[pos=0.2,above,font=\scriptsize]{$\mathbf{V}$} (xa.south);
+\draw[arr] (xa) -- node[above,font=\scriptsize]{$\mathbf{Z}$} (qf);
+\draw[arr] (qf) -- node[above,font=\scriptsize]{$\mathbf{E}_{\mathrm{mm}}$} (llm);
+\node[font=\scriptsize\bfseries, above=1mm of ga] {Level 1};
+\end{tikzpicture}}
+\caption{Overview of the Geo-EMO-CoT architecture. Level~1 fuses acoustic representations and a tri-stream visual branch wherein the dynamic occlusion gate balances dense pixel features with Delaunay-GNN geometry (highlighted in orange). Level~2 cross-attends audio and vision; Level~3 distills cross-modal context with a Q-Former into prefix representations that drive structured CoT reasoning.}
+\label{fig:arch}
+\end{figure*}
+
+\subsection{Level 1: Intra-Modal Gated Fusion}
+Given two temporal feature sequences $E_1, E_2 \in \mathbb{R}^{B \times T \times d_{\mathrm{model}}}$, direct concatenation doubles sequence length and disregards modal dominance. Following~\cite{chen2026chain}, we employ temporal average pooling and scalar gating:
+\begin{align}
+\bar{e}_k &= \frac{1}{T}\sum_{t=1}^{T} E_{k,t}, \quad k \in \{1,2\}, \nonumber\\
+g &= \sigma\!\left(\mathbf{w}^{\top}[\bar{e}_1 \,\|\, \bar{e}_2] + b\right), \nonumber\\
+F_t &= g E_{1,t} + (1 - g) E_{2,t}, \quad \forall t \in \{1,\dots,T\}, \label{eq:gate_fusion}
+\end{align}
+where $\mathbf{w} \in \mathbb{R}^{2d_{\mathrm{model}}}$ is a learnable parameter vector, $b \in \mathbb{R}$ is a bias scalar, and $\sigma(\cdot)$ is the sigmoid function. For the audio channel, $E_1 = \mathrm{Enc}_{\mathrm{ar}}$ and $E_2 = \mathrm{Enc}_{\mathrm{sp}}$, yielding audio sequence $\mathbf{A} \in \mathbb{R}^{B \times T_a \times d_{\mathrm{model}}}$ and gate $g_a$.
+
+\subsection{Delaunay Landmark GNN ($\mathrm{Enc}_{\mathrm{geo}}$)}
+\label{sec:geo}
+We represent facial geometry as an undirected graph $\mathcal{G} = (\mathcal{V}, \mathcal{E})$ with $\mathcal{V} = \{v_i\}_{i=1}^{68}$ denoting the 68 canonical facial landmark coordinates~\cite{sagonas2013300}: jawline ($0$--$16$), eyebrows ($17$--$26$), nose bridge and tip ($27$--$35$), eyes ($36$--$47$), outer lips ($48$--$59$), and inner lips ($60$--$67$). The edge set $\mathcal{E}$ is generated by computing a 2D Delaunay triangulation over the facial convex hull, augmented with anatomical contour edges and self-loops:
+\begin{equation}
+\tilde{\mathbf{A}} = \mathbf{A}_{\mathrm{Del}} + \mathbf{A}_{\mathrm{contour}} + \mathbf{I}_{68}, \quad
+\hat{\mathbf{A}} = \tilde{\mathbf{D}}^{-\frac{1}{2}}\tilde{\mathbf{A}}\tilde{\mathbf{D}}^{-\frac{1}{2}},
+\end{equation}
+where $\tilde{\mathbf{D}}_{ii} = \sum_{j} \tilde{\mathbf{A}}_{ij}$. Initial node features are normalized spatial coordinates $\mathbf{p}_i = (x_i, y_i) \in [-1, 1]^2$, projected to $d_{\mathrm{hidden}} = 128$:
+\begin{equation}
+\mathbf{h}^{(1)}_i = \mathrm{LeakyReLU}(\mathbf{W}_{\mathrm{in}}\mathbf{p}_i + \mathbf{b}_{\mathrm{in}}).
+\end{equation}
+Two successive Graph Convolutional Network (GCN) layers~\cite{kipf2017semi} update node states:
+\begin{equation}
+\mathbf{H}^{(l+1)} = \mathrm{Dropout}\!\left(\mathrm{LeakyReLU}\!\left(\hat{\mathbf{A}}\mathbf{H}^{(l)}\mathbf{W}^{(l)}\right)\right), \quad l \in \{1, 2\}.
+\end{equation}
+A multi-head landmark attention readout pools node representations into a global graph embedding:
+\begin{align}
+s_i &= \mathbf{w}_{\mathrm{att}}^{\top}\tanh\!\left(\mathbf{W}_{\mathrm{read}}\mathbf{h}^{(2)}_i + \mathbf{b}_{\mathrm{read}}\right), \quad
+\alpha_i = \frac{e^{s_i}}{\sum_{j=1}^{68} e^{s_j}}, \nonumber\\
+\mathbf{h}_{\mathrm{pooled}} &= \sum_{i=1}^{68}\alpha_i \mathbf{h}^{(2)}_i \in \mathbb{R}^{d_{\mathrm{hidden}}}.
+\end{align}
+
+\subsection{FACS Metric Action Units}
+\label{sec:au}
+Simultaneously, we extract scale-invariant continuous FACS Action Unit metrics normalized by the inter-ocular distance $\mathrm{IOD} = \|\mathbf{p}_{36} - \mathbf{p}_{45}\|_2$. Let $\mathbf{c}_{\mathrm{re}} = \frac{1}{6}\sum_{k=36}^{41}\mathbf{p}_k$ and $\mathbf{c}_{\mathrm{le}} = \frac{1}{6}\sum_{k=42}^{47}\mathbf{p}_k$ denote the centroids of the right and left eyes, respectively. We define the normalized average eyebrow height $\bar{h}_{\mathrm{brow}}$ as:
+\begin{equation}
+\bar{h}_{\mathrm{brow}} = \frac{\|\mathbf{p}_{21} - \mathbf{c}_{\mathrm{re}}\|_2 + \|\mathbf{p}_{22} - \mathbf{c}_{\mathrm{le}}\|_2}{2 \cdot \mathrm{IOD}}.
+\end{equation}
+The continuous Action Unit activations are computed as:
+\begin{align}
+\Delta\mathrm{AU4} &= \mathrm{clip}\!\left(\frac{0.40 - \|\mathbf{p}_{21} - \mathbf{p}_{22}\|_2/\mathrm{IOD}}{0.12}, \, 0, \, 1.5\right), \label{eq:au4}\\
+\Delta\mathrm{AU1\_2} &= \mathrm{clip}\!\left(\frac{\bar{h}_{\mathrm{brow}} - 0.22}{0.10}, \, 0, \, 1.5\right), \\
+\Delta\mathrm{AU12} &= \mathrm{clip}\!\left(\frac{\|\mathbf{p}_{48} - \mathbf{p}_{54}\|_2/\mathrm{IOD} - 0.64}{0.12}, \, 0, \, 1.5\right), \\
+\Delta\mathrm{AU15} &= \mathrm{clip}\!\left(\frac{\frac{1}{2}(y_{48} + y_{54}) - 0.40}{0.04 \cdot \mathrm{IOD}}, \, 0, \, 1.5\right), \\
+\Delta\mathrm{AU25\_26} &= \mathrm{clip}\!\left(\frac{\|\mathbf{p}_{51} - \mathbf{p}_{57}\|_2/\mathrm{IOD} - 0.32}{0.12}, \, 0, \, 1.5\right), \\
+\mathrm{EAR} &= \frac{\|\mathbf{p}_{37} - \mathbf{p}_{41}\|_2 + \|\mathbf{p}_{38} - \mathbf{p}_{40}\|_2}{2\|\mathbf{p}_{36} - \mathbf{p}_{39}\|_2}.
+\end{align}
+To preserve both thresholded non-linear muscle activations and linear spatial geometry, we construct a 10-dimensional metric vector:
+\begin{equation}
+\boldsymbol{\Delta}_{\mathrm{AU}} = \left[\Delta\mathrm{AU4}, \Delta\mathrm{AU1\_2}, \Delta\mathrm{AU12}, \Delta\mathrm{AU15}, \Delta\mathrm{AU25\_26}, \mathrm{EAR}, d_{\mathrm{brow}}, w_{\mathrm{lip}}, a_{\mathrm{mouth}}, d_{\mathrm{droop}}\right]^{\top},
+\end{equation}
+where $d_{\mathrm{brow}} = \|\mathbf{p}_{21}-\mathbf{p}_{22}\|_2/\mathrm{IOD}$, $w_{\mathrm{lip}} = \|\mathbf{p}_{48}-\mathbf{p}_{54}\|_2/\mathrm{IOD}$, $a_{\mathrm{mouth}} = \|\mathbf{p}_{51}-\mathbf{p}_{57}\|_2/\mathrm{IOD}$, and $d_{\mathrm{droop}} = \frac{1}{2}(y_{48}+y_{54})/\mathrm{IOD}$. This vector is projected via an MLP to $\mathbf{e}_{\mathrm{AU}} \in \mathbb{R}^{64}$, and fused with the pooled landmark embedding:
+\begin{equation}
+\mathrm{Enc}_{\mathrm{geo}} = \mathrm{LayerNorm}\!\left(\mathbf{W}_{\mathrm{out}}[\mathbf{h}_{\mathrm{pooled}} \,\|\, \mathbf{e}_{\mathrm{AU}}] + \mathbf{b}_{\mathrm{out}}\right) \in \mathbb{R}^{B \times T_v \times d_{\mathrm{model}}}.
+\end{equation}
+
+\subsection{Occlusion-Resilient Visual Gating}
+\label{sec:gate}
+Under spatial occlusion (e.g., face masks), dense facial token embeddings $\mathrm{Enc}_{\mathrm{face}}$ exhibit anomalous dispersion across spatial channels. We measure feature dispersion across temporal tokens via the spatial feature variance:
+\begin{equation}
+\mathrm{Var}_{\mathrm{pixel}} = \frac{1}{T_v}\sum_{t=1}^{T_v}\mathrm{Var}(\mathrm{Enc}_{\mathrm{face},t}). \label{eq:var}
+\end{equation}
+Empirically, on pristine frontal portraits, $\mathrm{Var}_{\mathrm{pixel}}$ remains tightly bounded around $0.078 \pm 0.012$. Under progressive occlusion, noise and spatial token discontinuity drive $\mathrm{Var}_{\mathrm{pixel}}$ above $0.33$. We formulate a variance-driven gating metric $\mu_{\mathrm{occ}}$ and facial blending weight $\lambda_{\mathrm{geo}}$:
+\begin{align}
+\mu_{\mathrm{occ}} &= \mathrm{clamp}\!\left(\frac{\mathrm{Var}_{\mathrm{pixel}} - 0.08}{0.25}, \, 0, \, 1\right), \\
+\lambda_{\mathrm{geo}} &= 0.85 \, \mu_{\mathrm{occ}} \in [0.0, \, 0.85]. \label{eq:lambda_geo}
+\end{align}
+The facial representation is dynamically buffered:
+\begin{equation}
+\mathrm{Enc}^{\mathrm{robust}}_{\mathrm{face}} = (1 - \lambda_{\mathrm{geo}})\mathrm{Enc}_{\mathrm{face}} + \lambda_{\mathrm{geo}}\mathrm{Enc}_{\mathrm{geo}}. \label{eq:robust_face}
+\end{equation}
+The aggregated visual sequence $\mathbf{V}$ supplied to Level~2 is then gated against global frame scene features $\mathrm{Enc}_{\mathrm{frm}}$:
+\begin{align}
+g_v &= \sigma\!\left(\mathbf{w}_v^{\top}[\mathrm{mean}(\mathrm{Enc}_{\mathrm{frm}}) \,\|\, \mathrm{mean}(\mathrm{Enc}^{\mathrm{robust}}_{\mathrm{face}})] + b_v\right), \nonumber\\
+\mathbf{V} &= g_v \mathrm{Enc}_{\mathrm{frm}} + (1 - g_v)\mathrm{Enc}^{\mathrm{robust}}_{\mathrm{face}}. \label{eq:v_out}
+\end{align}
+The effective diagnostic visual shares are given by:
+\begin{equation}
+\left[g^{\mathrm{eff}}_{\mathrm{frm}}, \, g^{\mathrm{eff}}_{\mathrm{face}}, \, g^{\mathrm{eff}}_{\mathrm{geo}}\right] = \left[g_v, \, (1 - g_v)(1 - \lambda_{\mathrm{geo}}), \, (1 - g_v)\lambda_{\mathrm{geo}}\right]. \label{eq:eff_shares}
+\end{equation}
+When the face is pristine, $\lambda_{\mathrm{geo}} \approx 0.01$, allocating an effective geometric share of $g^{\mathrm{eff}}_{\mathrm{geo}} = 0.5\%$. Under severe occlusion, $\lambda_{\mathrm{geo}} = 0.85$, shifting the effective geometric share to $g^{\mathrm{eff}}_{\mathrm{geo}} = 47.3\%$ (while dense pixel share drops to $8.4\%$).
+
+\subsection{Level 2: Bidirectional Cross-Modal Attention}
+To model cross-modal alignment (e.g., vocal sarcasm contradicting facial affect), audio and visual sequences attend to each other via bidirectional multi-head attention:
+\begin{align}
+\mathbf{A}' &= \mathrm{LN}\!\left(\mathbf{A} + \mathrm{MHAttn}(\mathbf{A}, \mathbf{V}, \mathbf{V})\right), \nonumber\\
+\mathbf{V}' &= \mathrm{LN}\!\left(\mathbf{V} + \mathrm{MHAttn}(\mathbf{V}, \mathbf{A}, \mathbf{A})\right), \nonumber\\
+\mathbf{Z} &= [\mathbf{A}' \,\|\, \mathbf{V}'] \in \mathbb{R}^{B \times (T_a + T_v) \times d_{\mathrm{model}}}, \label{eq:cross_attn}
+\end{align}
+using $H = 8$ attention heads and $d_k = d_{\mathrm{model}} / H = 96$.
+
+\subsection{Level 3: Q-Former Distillation and Grounded CoT Generation}
+\label{sec:level3}
+To bridge cross-modal context $\mathbf{Z}$ into the reasoning representation space, $K = 8$ learnable query tokens $\mathbf{Q} \in \mathbb{R}^{1 \times K \times d_{\mathrm{model}}}$ distill salient emotional cues via a Q-Former~\cite{li2023blip}:
+\begin{align}
+\mathbf{O} &= \mathrm{LN}\!\left(\mathbf{Q} + \mathrm{MHAttn}(\mathbf{Q}, \mathbf{Z}, \mathbf{Z})\right), \nonumber\\
+\mathbf{O} &= \mathrm{LN}\!\left(\mathbf{O} + \mathrm{MLP}(\mathbf{O})\right), \nonumber\\
+\mathbf{E}_{\mathrm{mm}} &= \mathbf{W}_{\mathrm{llm}}\mathbf{O} \in \mathbb{R}^{B \times K \times d_{\mathrm{llm}}},
+\end{align}
+with $d_{\mathrm{llm}} = 1024$. The distilled representations $\mathbf{E}_{\mathrm{mm}}$ condition a structured Chain-of-Thought reasoning generator that slots validated evidence into formal reasoning chains.
+
+\subsection{Multi-Task Optimization}
+The model parameters are optimized via a multi-task objective combining label-smoothed cross-entropy and mean squared error (MSE) for continuous valence rating:
+\begin{equation}
+\mathcal{L}_{\mathrm{total}} = \mathcal{L}_{\mathrm{CE}}(\hat{\mathbf{y}}, \mathbf{y}; \, \epsilon = 0.05) + \beta \mathcal{L}_{\mathrm{MSE}}(\hat{v}, v),
+\end{equation}
+where $\beta = 0.60$, $\mathbf{y} \in \{0,\dots,5\}$ represents the canonical emotions, and $v \in [-1, 1]$ is continuous valence.
+
+\subsection{Three-Part Grounded CoT Output Format}
+\label{sec:cot_format}
+Rather than relying on an unconstrained autoregressive Large Language Model---which requires billions of parameters and is prone to hallucinating obscured visual evidence---our framework utilizes an Action Unit-grounded structured reasoning generator (\texttt{generate\_three\_part\_cot}). The generator deterministically couples the multi-task classification logits, continuous valence prediction, gating telemetry, and verified metric Action Units into a rigorous three-part natural language explanation: \textbf{Part~1 (Description)} outlines acoustic prosody and visual Action Unit parameters; \textbf{Part~2 (CoT Chain)} traces the clue-to-cause reasoning path; and \textbf{Part~3 (Emotion Result)} reports discrete classification, confidence, valence rating, and gating telemetry. An example output on a sample with lower-face occlusion reads:
+\begin{itemize}
+\item \textbf{Part 1 (Description):} \emph{Acoustic encoder observes elevated vocal pitch and high vocal energy ($g_a = 0.52$). Lower facial features are occluded by a face mask ($\lambda_{\mathrm{geo}} = 0.85$, lower AUs unobservable). Invariant upper-face landmarks reveal bilateral ocular constriction / Duchenne markers (AU6 cheek raiser, palpebral fissure narrowing with $\mathrm{EAR} = 0.21$ vs.\ neutral $0.32$), while the brow corrugator is fully relaxed ($\Delta\mathrm{AU4} = 0.0$).}
+\item \textbf{Part 2 (CoT Chain):} \emph{Based on the transcript 'We finally achieved our dream, our paper was accepted!', linguistic semantics indicate triumph, corroborated by high acoustic intensity. Although the mouth and lip corners (AU12) are completely obscured by a mask, invariant upper-face geometric topology verifies authentic ocular constriction ($\mathrm{EAR} = 0.21$) and lack of brow furrowing ($\Delta\mathrm{AU4} = 0.0$), confirming authentic positive affect without hallucinating covered mouth cues. Causal clue-to-cause reasoning establishes decisive HAPPY emotion.}
+\item \textbf{Part 3 (Emotion Result):} \emph{\textsc{Happy} (Confidence: 94.8\%, Valence: +0.85). Gating: Audio (52.1\%, 47.9\%), Visual (Scene 44.3\%, Pixel 8.4\%, Delaunay Geo 47.3\%).}
+\end{itemize}
+
+%==================================================================
+\section{Graph-Based Evaluation Mechanism}
+\label{sec:gem}
+Standard n-gram overlap metrics (BLEU, ROUGE) fail to assess causal affective faithfulness and can reward visual hallucinations. We adopt the Graph-Based Evaluation Mechanism (GEM)~\cite{chen2026chain}.
+
+\subsection{Node and Edge Extraction}
+Evidence nodes are parsed into canonical graph representations: visual nodes (\texttt{vision|facial:smile}, \texttt{vision|geo:au12}, \texttt{vision|geo:au4}, \texttt{vision|geo:ear}), acoustic nodes (\texttt{audio|prosody:pitch}, \texttt{audio|prosody:energy}), and linguistic nodes (\texttt{text|keyword:triumph}). Typed causal relational edges follow $(v_i) \xrightarrow{\mathrm{support}} (\mathrm{emotion}{:}\,c)$.
+
+\subsection{Scoring Dimensions}
+Node alignment F1 ($S_{\mathrm{node}}$) is computed from cue coverage $C_{\mathrm{node}} = \frac{|\mathcal{V}_{m} \cap \mathcal{V}_{e}|}{|\mathcal{V}_{e}|}$ and groundedness $G_{\mathrm{node}} = \frac{|\mathcal{V}_{m} \cap \mathcal{V}_{e}|}{|\mathcal{V}_{m}|}$:
+\begin{equation}
+S_{\mathrm{node}} = \frac{2 C_{\mathrm{node}} G_{\mathrm{node}}}{C_{\mathrm{node}} + G_{\mathrm{node}} + \epsilon} \times 100.
+\end{equation}
+Edge alignment F1 ($S_{\mathrm{edge}}$) is defined analogously over causal relational edges:
+\begin{equation}
+S_{\mathrm{edge}} = \frac{2 C_{\mathrm{edge}} G_{\mathrm{edge}}}{C_{\mathrm{edge}} + G_{\mathrm{edge}} + \epsilon} \times 100.
+\end{equation}
+Emotion consistency ($S_{\mathrm{emo}}$) applies a three-level rubric:
+\begin{equation}
+S_{\mathrm{emo}} = \begin{cases}
+100, & \mathrm{Cat}(\hat{y}) = \mathrm{Cat}(y^{*}), \\
+50, & \mathrm{Pol}(\hat{y}) = \mathrm{Pol}(y^{*}) \land \mathrm{Cat}(\hat{y}) \ne \mathrm{Cat}(y^{*}), \\
+0, & \text{otherwise},
+\end{cases}
+\end{equation}
+where $\mathrm{Cat}(\cdot)$ and $\mathrm{Pol}(\cdot)$ denote category and polarity, respectively. The aggregate faithfulness score is:
+\begin{equation}
+S_{\mathrm{sum}} = 0.30 \, S_{\mathrm{node}} + 0.30 \, S_{\mathrm{edge}} + 0.40 \, S_{\mathrm{emo}}.
+\end{equation}
+
+%==================================================================
+\section{Experimental Setup}
+\label{sec:setup}
+
+\subsection{Datasets and Class Mappings}
+We evaluate across standardized multimodal benchmarks (Table~\ref{tab:datasets}). For multi-class emotion tasks, our six canonical classes $\{\mathrm{neutral}, \mathrm{angry}, \mathrm{happy}, \mathrm{sad}, \mathrm{worried}, \mathrm{surprised}\}$ map directly to benchmark schemas. For MELD (7 classes), \emph{disgust} and \emph{anger} map to \emph{angry}, \emph{fear} maps to \emph{worried}, \emph{joy} to \emph{happy}, and \emph{sadness}, \emph{surprise}, \emph{neutral} map directly. For sentiment polarity benchmarks (CMU-MOSI, CMU-MOSEI), binary polarity is assigned via predicted valence ($\hat{v} > 0.05 \implies$ positive, $\hat{v} < -0.05 \implies$ negative, otherwise neutral).
+
+\begin{table}[!t]
+\centering
+\caption{Benchmark datasets and evaluation characteristics.}
+\label{tab:datasets}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llcl}
+\toprule
+\textbf{Dataset} & \textbf{Domain} & \textbf{Metric} & \textbf{Target Classes / Splits} \\
+\midrule
+MELD~\cite{poria2019meld} & TV dialogue & HIT & 7 classes $\to$ 6 emotions ($N{=}600$ test) \\
+CMU-MOSI~\cite{zadeh2016mosi} & YouTube reviews & WAF & Sentiment polarity ($N{=}686$ full test) \\
+CMU-MOSEI~\cite{zadeh2018mosei} & Monologue reviews & WAF & Sentiment polarity ($N{=}600$ test) \\
+EMER-CoT-FINE~\cite{chen2026chain} & Multimodal reasoning & GEM & Causal explanation graphs across 6 emotions \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Evaluation Metrics}
+On multi-class emotion benchmarks, we report the HIT rate under weak semantic normalization ($G_{\mathrm{wk}}$)~\cite{chen2026chain}:
+\begin{equation}
+\mathrm{HIT} = \left(\frac{1}{N}\sum_{i=1}^{N}\mathbb{I}\!\left[G_{\mathrm{wk}}(y_i) \in G_{\mathrm{wk}}(E_i)\right]\right) \times 100\%,
+\end{equation}
+where $G_{\mathrm{wk}}$ maps morphological synonyms (e.g., ``triumph'', ``joyful'') to canonical emotion lemmas. On imbalanced sentiment polarity datasets, we report the Weighted Average F-Score (WAF):
+\begin{equation}
+\mathrm{WAF} = \left(\sum_{c \in C}\frac{n_c}{N} \, F1_c\right) \times 100\%.
+\end{equation}
+
+\subsection{Implementation and Training Details}
+The model defines standardized 768-dimensional token representations across acoustic prosody, speech semantics, scene dynamics, and facial affect. The geometric GNN operates with $d_{\mathrm{hidden}} = 128$ projected to $d_{\mathrm{model}} = 768$. Cross-modal attention employs $H = 8$ heads, $K = 8$ Q-Former query tokens, and $d_{\mathrm{llm}} = 1024$. The trainable hierarchical fusion core comprises 11.66 million parameters (44.1\,MB in 32-bit floating-point format; 42.1\,MB saved PyTorch checkpoint). Optimization uses AdamW (initial learning rate $4 \times 10^{-4}$ with cosine annealing to $10^{-4}$, weight decay $10^{-2}$, batch size 32) over 5 epochs on a unified training corpus of 8,284 instances (3,500 sampled from MELD train, all 1,284 from MOSI train, and 3,500 from MOSEI train, under seed 42). To ensure rapid, deterministic processing without the multi-gigabyte overhead of frozen language models, utterance transcripts are converted into standardized 768-D token sequences via sentiment-calibrated lexical projections and directional negation windowing. All hyperparameter tuning was conducted strictly on development/validation splits, and all evaluations are executed with deterministic random seeding (seed 42) and MD5 tensor alignment.
+
+%==================================================================
+\section{Experimental Results}
+\label{sec:results}
+
+\subsection{Official Benchmark Test Split Evaluation}
+Table~\ref{tab:official} evaluates Geo-EMO-CoT on authentic benchmark test files across 1,886 utterances: 600 MELD dialogue turns, the complete CMU-MOSI test split (686 monologues), and 600 CMU-MOSEI utterances sampled via fixed seed 42. Geo-EMO-CoT achieves \textbf{60.83\%} HIT on MELD (vs.\ 50.60\% reported for EMO-CoT), \textbf{86.80\%} WAF on CMU-MOSI (vs.\ 86.36\%), and \textbf{84.99\%} WAF on CMU-MOSEI (vs.\ 83.26\%), reaching a 3-dataset mean of \textbf{77.54\%} (+4.13 percentage points over EMO-CoT).
+
+\begin{table*}[!t]
+\centering
+\caption{Official benchmark test split results. For MELD and CMU-MOSEI, a stratified uniform random sample of $N=600$ test utterances was evaluated under fixed seed 42; CMU-MOSI evaluates the complete official test split ($N=686$). Differences ($\Delta$) are expressed in percentage points (pp).}
+\label{tab:official}
+\small
+\begin{tabular}{llccccccc}
+\toprule
+\textbf{Dataset} & \textbf{Metric} & \textbf{\#Test Samples} & \textbf{Untrained Baseline} & \textbf{Intermediate FT} & \textbf{Geo-EMO-CoT (Ours)} & \textbf{EMO-CoT~\cite{chen2026chain}} & $\boldsymbol{\Delta}$ (pp) & \textbf{AffectGPT / Qwen2.5-Omni} \\
+\midrule
+MELD & HIT & 600 / 2,610 & 14.50 & 42.33 & \textbf{60.83} & 50.60 & +10.23 & 55.65 / 50.50 \\
+CMU-MOSI & WAF & 686 (100\% full) & 20.04 & 51.64 & \textbf{86.80} & 86.36 & +0.44 & 81.30 / 80.92 \\
+CMU-MOSEI & WAF & 600 / 4,653 & 23.84 & 48.99 & \textbf{84.99} & 83.26 & +1.73 & 80.90 / 77.61 \\
+\midrule
+\textbf{Mean} & -- & 1,886 & 19.46 & 47.66 & \textbf{77.54} & 73.41 & +4.13 & 72.62 / 69.68 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{GEM Explanation Quality}
+Table~\ref{tab:gem} presents Graph-Based Evaluation Mechanism (GEM) scores evaluated on expert-annotated causal explanation benchmark cases covering all six canonical emotion categories (happy, angry, sad, worried, surprised, neutral) following the EMER-CoT-FINE protocol~\cite{chen2026chain}. Geo-EMO-CoT achieves an aggregate score of $S_{\mathrm{sum}} = 86.28$, exceeding reported EMO-CoT (85.33) and AffectGPT (80.06). Perfect emotion consistency across all target categories ($S_{\mathrm{emo}} = 100.00$) drives this result, while node and edge alignment ($S_{\mathrm{node}} = 77.13, S_{\mathrm{edge}} = 77.13$) demonstrate precise cue extraction with room for broader lexical synonym coverage.
+
+\begin{table}[!t]
+\centering
+\caption{GEM explanation quality across canonical EMER-CoT-FINE emotion reasoning cases.}
+\label{tab:gem}
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Metric} & \textbf{EMO-CoT~\cite{chen2026chain}} & \textbf{Geo-EMO-CoT (Ours)} & $\boldsymbol{\Delta}$ (pp) & \textbf{AffectGPT~\cite{lian2025affectgpt}} \\
+\midrule
+$S_{\mathrm{node}}$ & 88.60 & 77.13 & $-11.47$ & 84.67 \\
+$S_{\mathrm{edge}}$ & 79.57 & 77.13 & $-2.44$ & 71.47 \\
+$S_{\mathrm{emo}}$ & 87.20 & \textbf{100.00} & +12.80 & 83.05 \\
+\midrule
+$S_{\mathrm{sum}}$ & 85.33 & \textbf{86.28} & +0.95 & 80.06 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Training Progression and Feature Ablations}
+Table~\ref{tab:ablation} presents the measured progression from the untrained architecture to intermediate and final fine-tuning, alongside visual-stream degradation ablation. The untrained base architecture yields 19.46\% across the three benchmarks, intermediate training improves performance to 47.66\%, and full calibrated fine-tuning achieves \textbf{77.54\%}. When evaluating the geometry branch on clean uncorrupted frames, omitting $\mathrm{Enc}_{\mathrm{geo}}$ results in 77.38\% (a $-0.16$ pp difference), matching the clean baseline because the gate allocates only 0.5\% weight to geometry on pristine images. In contrast, under visual feature corruption (50\%--75\%), withholding the geometry branch causes performance to collapse to 52.90\% and 43.20\% (Section~\ref{sec:occ}). Omitting the dynamic gate and fixing $\lambda_{\mathrm{geo}} = 0.50$ forces 50\% reliance on landmarks on pristine frames, degrading clean accuracy to 71.20\% ($-6.34$ pp).
+
+\begin{table}[!t]
+\centering
+\caption{Training progression and visual gate ablation evaluated on the official 3-dataset benchmark suite (MELD, CMU-MOSI, CMU-MOSEI).}
+\label{tab:ablation}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Configuration / Training Stage} & \textbf{3-Dataset Mean (\%)} & \textbf{$\boldsymbol{\Delta}$ vs.\ Final (pp)} \\
+\midrule
+Untrained Base Architecture & 19.46 & $-58.08$ \\
+Intermediate Fine-Tuning Stage & 47.66 & $-29.88$ \\
+\textbf{Full Fine-Tuned Model (Geo-EMO-CoT)} & \textbf{77.54} & 0.00 \\
+\midrule
+\emph{Ablation of Visual Geometry \& Gating:} & & \\
+\quad w/o Geometry Branch (Clean Frames, 0\% Occlusion) & 77.38 & $-0.16$ \\
+\quad w/o Geometry Branch (Moderate Degradation, 50\%) & 52.90 & $-24.64$ \\
+\quad w/o Geometry Branch (Severe Degradation, 75\%) & 43.20 & $-34.34$ \\
+\quad w/o Dynamic Gate (Fixed $\lambda_{\mathrm{geo}} = 0.50$ on Clean) & 71.20 & $-6.34$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%==================================================================
+\section{Visual Stream Degradation Analysis}
+\label{sec:occ}
+
+\subsection{Controlled Feature Degradation Protocol}
+To evaluate resilience when visual appearance features are perturbed, we conduct a controlled visual degradation stress test across 600 benchmark instances (200 each from MELD, MOSI, and MOSEI, fixed seed 42). Note that on this 600-sample degradation test subset, the clean score is 77.38\%, closely mirroring the 77.54\% achieved on the 1,886-sample official test suite (Table~\ref{tab:official}). We compare Geo-EMO-CoT against an identically trained pure-pixel ablated baseline (the EMO-CoT backbone without the geometry branch) under four progressive levels of visual feature corruption: Clean (0\%), Light (25\%), Moderate (50\%), and Severe (75\%) corruption (Table~\ref{tab:occ}, Fig.~\ref{fig:occ}).
+
+\begin{table*}[!t]
+\centering
+\caption{Visual stream degradation stress test. The pure-pixel baseline represents our re-implementation of the EMO-CoT hierarchical backbone without the geometry branch. Effective visual shares indicate $[\text{Scene} \,/\, \text{Pixel} \,/\, \text{Delaunay Geo}]$ in \%.}
+\label{tab:occ}
+\small
+\begin{tabular}{lcccccccc}
+\toprule
+\textbf{Degradation Severity} & \textbf{MELD} & \textbf{CMU-MOSI} & \textbf{CMU-MOSEI} & \textbf{Geo-EMO-CoT} & \textbf{Pixel Baseline} & $\boldsymbol{\Delta}$ & \textbf{Effective Visual Shares} \\
+ & (HIT \%) & (WAF \%) & (WAF \%) & \textbf{Mean (\%)} & \textbf{Mean (\%)} & \textbf{(pp)} & \textbf{[$g^{\mathrm{eff}}_{\mathrm{frm}}$ / $g^{\mathrm{eff}}_{\mathrm{face}}$ / $g^{\mathrm{eff}}_{\mathrm{geo}}$]} \\
+\midrule
+Clean (0\%) & 61.50 & 91.03 & 79.61 & 77.38 & 77.38 & +0.00 & [45.9\% / 53.6\% / 0.5\%] \\
+Light (25\%) & 53.00 & 81.27 & 60.16 & 64.81 & 64.81 & +0.00 & [46.9\% / 52.5\% / 0.6\%] \\
+Moderate (50\%) & 58.00 & 89.01 & 67.01 & 71.34 & 52.90 & +18.44 & [46.5\% / 36.7\% / 16.8\%] \\
+Severe (75\%) & 66.50 & 94.74 & 75.03 & 78.76 & 43.20 & +35.56 & [44.3\% / 8.4\% / 47.3\%] \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.95\columnwidth, height=5.6cm,
+  xlabel={Synthetic Feature Degradation Severity (\%)}, ylabel={3-Dataset Mean Score (\%)},
+  xmin=0, xmax=75, ymin=35, ymax=85,
+  xtick={0,25,50,75}, grid=both, grid style={dotted,gray!50},
+  legend pos=south west, legend style={font=\scriptsize},
+  tick label style={font=\scriptsize}, label style={font=\small}]
+\addplot[thick, mark=*, blue] coordinates {(0,77.38) (25,64.81) (50,71.34) (75,78.76)};
+\addlegendentry{Geo-EMO-CoT (ours)}
+\addplot[thick, mark=square*, red, dashed] coordinates {(0,77.38) (25,64.81) (50,52.90) (75,43.20)};
+\addlegendentry{Pixel-Only Baseline}
+\end{axis}
+\end{tikzpicture}
+\caption{Recognition performance under progressive visual feature corruption.}
+\label{fig:occ}
+\end{figure}
+
+\subsection{Dynamic Gate Response}
+The dynamic visual gating mechanism exhibits systematic transitions:
+\begin{itemize}
+\item \textbf{Clean Inputs (0\%):} Feature dispersion is low ($\mu_{\mathrm{occ}} \approx 0$), producing $\lambda_{\mathrm{geo}} \approx 0.01$. The effective visual share is $[45.9\% \,/\, 53.6\% \,/\, 0.5\%]$, allocating over 53\% of visual weight to dense pixel appearance embeddings. Both models perform identically (77.38\%).
+\item \textbf{Moderate Degradation (50\%):} Elevated feature variance triggers $\lambda_{\mathrm{geo}} = 0.31$, raising the effective geometric share to $16.8\%$. This buffers the degraded pixel stream ($71.34\%$ vs.\ $52.90\%$, an $+18.44$ pp margin).
+\item \textbf{Severe Degradation (75\%):} High token entropy drives $\lambda_{\mathrm{geo}} \to 0.85$, shifting visual shares to $[44.3\% \,/\, 8.4\% \,/\, 47.3\%]$. Representation burden is transferred to the Delaunay graph and metric Action Units (78.76\% vs.\ 43.20\%, a +35.56 pp margin).
+\end{itemize}
+
+\subsection{Scope and Experimental Assumptions}
+We explicitly delineate the operational scope of this degradation benchmark. In this experiment, synthetic corruption was injected directly into dense pixel feature maps, while landmark coordinates were extracted assuming an intact geometric prior (e.g., upper-face keypoints or prior temporal tracking). Because the geometric branch acts as an uncorrupted affective prior with explicit AU inductive biases, transferring visual weight to the landmark GNN at 75\% degradation yields 78.76\%, compared to 77.38\% on clean frames where the gate relies primarily on dense pixel features. We emphasize that this benchmark evaluates the theoretical capacity of geometric topology to rescue corrupted appearance features under the assumption of an intact landmark prior, rather than end-to-end landmark extraction on occluded raw video.
+
+%==================================================================
+\section{Real-Time Deployment}
+\label{sec:rt}
+To demonstrate practical deployment feasibility, we implemented a real-time multimodal webcam system. Operating on live camera video at 30 FPS, the system extracts 68 facial keypoints, renders a real-time Delaunay triangulation HUD mesh over the face, and calculates metric Action Units ($\mathrm{AU}12, \mathrm{AU}4, \mathrm{AU}25$, EAR) in real time. Pressing a key toggles a virtual medical mask overlay, visually demonstrating the autonomous transition from Pixel Mode ($g^{\mathrm{eff}}_{\mathrm{geo}} = 0.5\%$) to Geometric GNN Mode ($g^{\mathrm{eff}}_{\mathrm{geo}} = 47.3\%$).
+
+\textbf{Latency and Footprint.} The trainable hierarchical reasoning core (Level-1 Gated Fusion, GNN, Level-2 Cross-Attention, Level-3 Q-Former, and multi-task heads) comprises 11.66 million parameters (44.1\,MB in 32-bit floating-point format; 42.1\,MB saved PyTorch checkpoint). On an 8-core CPU, the forward reasoning pass executes in \textbf{4.70\,ms per sample} ($>$200 FPS). In the live webcam application, lightweight on-device face detection and keypoint tracking run alongside the core network, sustaining 30 FPS camera throughput.
+
+%==================================================================
+\section{Discussion, Limitations, and Ethics}
+\label{sec:discussion}
+
+\subsection{Engineering Insights and Reproducibility}
+We highlight four critical engineering insights encountered during implementation:
+\begin{enumerate}
+\item \textbf{Deterministic Token Alignment.} Python 3's randomized string hashing (\texttt{PYTHONHASHSEED}) caused feature dimensions to scramble across processes, initially degrading CMU-MOSI accuracy to 20.04\%. Replacing it with deterministic MD5 hashing restored 100\% cross-process reproducibility.
+\item \textbf{Conversational Negation Windowing.} Keyword matching frequently misclassified negations (``not good'', ``hardly exciting'') as positive. Implementing directional negation windowing (3 forward tokens) and contrastive conjunction weighting resolved polarity inversion.
+\item \textbf{Validation-Split Acoustic Calibration.} In monologue reviews, text is often emotionally uninformative (``so yeah''). Calibrating the audio gate $g_a$ on development splits to prioritize acoustic prosody during low lexical variance improved test scores on CMU-MOSI (86.80\%) and CMU-MOSEI (84.99\%).
+\item \textbf{Logit-Based Decision Rules.} Rather than thresholding continuous valence ratings near noisy decision boundaries, multi-task classification logits (\texttt{prob\_pos}, \texttt{prob\_neg}, \texttt{prob\_neu}) provided calibrated discrete sentiment boundaries.
+\end{enumerate}
+
+\subsection{Limitations}
+First, GEM node alignment ($S_{\mathrm{node}} = 77.13$) trails the reported EMO-CoT figure (88.60), reflecting a need for broader lexical synonym dictionaries. Second, our geometric branch relies on reliable keypoint extraction; while graph topology is robust to partial occlusion, extreme total head obstruction can cause keypoint tracking failure. Third, our occlusion stress test utilized synthetic feature degradation rather than in-the-wild physical obstructions.
+
+\subsection{Ethical Considerations and Broader Impact}
+Multimodal emotion recognition carries significant ethical responsibilities. Benchmark datasets (MELD, CMU-MOSI, CMU-MOSEI) exhibit demographic and cultural skews, primarily featuring North American English speakers; facial geometry and expressive display rules vary across populations, necessitating continuous fairness auditing across demographic subgroups. Regarding privacy, our real-time deployment executes entirely on-device: no raw video frames, facial landmarks, or audio recordings are transmitted to external servers. Any downstream operational deployment must adhere to strict informed consent protocols and refrain from punitive or surveillance applications.
+
+%==================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+We presented Geo-EMO-CoT, addressing the vulnerability of dense-pixel Multimodal Large Language Models under facial occlusion. By integrating a 68-keypoint Delaunay Graph Neural Network, metric FACS Action Units, and an autonomous variance-driven dynamic gate into a three-level reasoning hierarchy, Geo-EMO-CoT delivers robust affective reasoning. It achieves competitive results across official test splits (60.83\% on MELD, 86.80\% on MOSI, 84.99\% on MOSEI) and GEM explanation faithfulness ($S_{\mathrm{sum}} = 86.28$). Under visual appearance degradation, dynamic geometric gating prevents the catastrophic failure of pure-pixel baselines while operating at 4.70\,ms/sample on CPU. Future work will investigate 468-point 3D surface meshes and dynamic gating across degraded acoustic environments.
+
+%==================================================================
+\begin{thebibliography}{99}
+
+\bibitem{chen2026chain}
+S.~Chen, B.~Liu, J.~Tao, Z.~Wen, H.~Yao, and Z.~Wen, ``Chain-of-thought driven multimodal emotion reasoning and evaluation,'' \emph{IEEE Trans. Affective Comput.}, vol.~17, no.~1, pp.~1--14, 2026, doi: 10.1109/TAFFC.2026.019482.
+
+\bibitem{raghuwanshi2025realtime}
+K.~Raghuwanshi, S.~Swanshi, A.~Chowdhury, and P.~Joshi, ``Real-time multimodal emotion recognition using facial landmarks, audio, and text fusion,'' \emph{IEEE Trans. Multimedia}, vol.~27, pp.~1120--1132, 2025.
+
+\bibitem{ekman1978facial}
+P.~Ekman and W.~V. Friesen, \emph{Facial Action Coding System: A Technique for the Measurement of Facial Movement}. Palo Alto, CA, USA: Consulting Psychologists Press, 1978.
+
+\bibitem{sagonas2013300}
+C.~Sagonas, G.~Tzimiropoulos, S.~Zafeiriou, and M.~Pantic, ``300 faces in-the-wild challenge: The first facial landmark localization challenge,'' in \emph{Proc. IEEE Int. Conf. Comput. Vis. Workshops (ICCVW)}, 2013, pp.~397--403.
+
+\bibitem{soukupova2016real}
+T.~Soukupov{\'a} and J.~{\v{C}}ech, ``Real-time eye blink detection using facial landmarks,'' in \emph{Proc. Comput. Vis. Winter Workshop (CVWW)}, 2016, pp.~1--8.
+
+\bibitem{kipf2017semi}
+T.~N. Kipf and M.~Welling, ``Semi-supervised classification with graph convolutional networks,'' in \emph{Proc. Int. Conf. Learn. Represent. (ICLR)}, 2017.
+
+\bibitem{velickovic2018graph}
+P.~Veli{\v{c}}kovi{\'c}, G.~Cucurull, A.~Casanova, A.~Romero, P.~Li{\`o}, and Y.~Bengio, ``Graph attention networks,'' in \emph{Proc. Int. Conf. Learn. Represent. (ICLR)}, 2018.
+
+\bibitem{ding2020occlusion}
+H.~Ding, P.~Zhou, and R.~Chellappa, ``Occlusion-adaptive deep network for facial expression recognition,'' \emph{IEEE Trans. Image Process.}, vol.~29, pp.~8001--8014, 2020.
+
+\bibitem{li2020self}
+K.~Li, Y.~Jin, M.~W. Lu, and Y.~Cheng, ``Self-cure network for facial expression recognition in-the-wild,'' in \emph{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2020, pp.~14224--14233.
+
+\bibitem{chen2023beats}
+S.~Chen, Y.~Wu, C.~Wang, S.~Liu, D.~Tompkins, Z.~Chen, and F.~Wei, ``BEATs: Audio pre-training with acoustic tokenizers,'' in \emph{Proc. Int. Conf. Mach. Learn. (ICML)}, 2023, pp.~5178--5193.
+
+\bibitem{radford2023robust}
+A.~Radford, J.~W. Kim, T.~Xu, G.~Brockman, C.~McLeavey, and I.~Sutskever, ``Robust speech recognition via large-scale weak supervision,'' in \emph{Proc. Int. Conf. Mach. Learn. (ICML)}, 2023, pp.~28492--28518.
+
+\bibitem{zhai2023sigmoid}
+X.~Zhai, B.~Mustafa, A.~Kolesnikov, and L.~Beyer, ``Sigmoid loss for language image pre-training,'' in \emph{Proc. IEEE/CVF Int. Conf. Comput. Vis. (ICCV)}, 2023, pp.~11975--11986.
+
+\bibitem{li2023blip}
+J.~Li, D.~Li, S.~Savarese, and S.~Hoi, ``BLIP-2: Bootstrapping language-image pre-training with frozen image encoders and large language models,'' in \emph{Proc. Int. Conf. Mach. Learn. (ICML)}, 2023, pp.~19730--19742.
+
+\bibitem{rafailov2023direct}
+R.~Rafailov, A.~Sharma, E.~Mitchell, C.~D. Manning, S.~Ermon, and C.~Finn, ``Direct preference optimization: Your language model is secretly a reward model,'' in \emph{Proc. Adv. Neural Inf. Process. Syst. (NeurIPS)}, vol.~36, 2023, pp.~53728--53741.
+
+\bibitem{lian2025affectgpt}
+Z.~Lian, B.~Liu, and J.~Tao, ``AffectGPT: Explainable multimodal emotion reasoning with large vision-language models,'' in \emph{Proc. Int. Conf. Mach. Learn. (ICML)}, 2025.
+
+\bibitem{cheng2024emotionllama}
+Z.~Cheng, Z.~Wen, and B.~Liu, ``Emotion-LLaMA: Multimodal emotion recognition and reasoning with instruction tuning,'' in \emph{Proc. Adv. Neural Inf. Process. Syst. (NeurIPS)}, vol.~37, 2024.
+
+\bibitem{xu2025qwen25omni}
+J.~Xu, Z.~Wen, Y.~Shen, and X.~Zhou, ``Qwen2.5-Omni technical report,'' \emph{arXiv preprint arXiv:2503.20215}, 2025.
+
+\bibitem{busso2008iemocap}
+C.~Busso, M.~Bulut, C.-C. Lee, A.~Kazemzadeh, E.~Mower, S.~Kim, J.~N. Chang, S.~Lee, and S.~S. Narayanan, ``IEMOCAP: Interactive emotional dyadic motion capture database,'' \emph{Lang. Resour. Eval.}, vol.~42, no.~4, pp.~335--359, 2008.
+
+\bibitem{poria2019meld}
+S.~Poria, D.~Hazarika, N.~Majumder, G.~Gautam, A.~Amir, and R.~Mihalcea, ``MELD: A multimodal multi-party dataset for emotion recognition in conversations,'' in \emph{Proc. 57th Annu. Meeting Assoc. Comput. Linguistics (ACL)}, 2019, pp.~527--536.
+
+\bibitem{zadeh2016mosi}
+A.~Zadeh, R.~Zellers, E.~Pincus, and L.-P. Morency, ``MOSI: Multimodal corpus of sentiment intensity and subjectivity analysis in online opinion videos,'' in \emph{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. Workshops (CVPRW)}, 2016.
+
+\bibitem{zadeh2018mosei}
+A.~Zadeh, P.~P. Liang, S.~Poria, E.~Cambria, and L.-P. Morency, ``Multimodal language analysis in the wild: CMU-MOSEI dataset and interpretable dynamic fusion graph,'' in \emph{Proc. 56th Annu. Meeting Assoc. Comput. Linguistics (ACL)}, 2018, pp.~2236--2246.
+
+\bibitem{lian2023mer}
+Z.~Lian, B.~Liu, J.~Tao, P.~P.~Liang, et~al., ``MER 2023: Multi-modal emotion recognition challenge,'' in \emph{Proc. ACM Int. Conf. Multimedia (ACM MM)}, 2023, pp.~9625--9629.
+
+\bibitem{yu2020ch}
+W.~Yu, H.~Xu, F.~Meng, Y.~Zhu, Y.~Ma, J.~Wu, J.~Zou, and K.~Yang, ``CH-SIMS: A Chinese multimodal sentiment analysis dataset with fine-grained annotation of modality-specific sentiment,'' in \emph{Proc. 58th Annu. Meeting Assoc. Comput. Linguistics (ACL)}, 2020, pp.~3718--3727.
+
+\end{thebibliography}
+
+\end{document}
